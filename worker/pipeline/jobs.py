@@ -16,7 +16,12 @@ import structlog
 
 from pipeline import db
 from pipeline.bus import publish_event
-from pipeline.metrics import DEAD_LETTERS, DECISION_LATENCY, PIPELINE_ERRORS, PIPELINE_RUNS
+from pipeline.metrics import (
+    DEAD_LETTERS,
+    DECISION_LATENCY,
+    PIPELINE_ERRORS,
+    PIPELINE_RUNS,
+)
 from pipeline.observability import flush
 
 log = structlog.get_logger()
@@ -50,14 +55,6 @@ async def review_return(rctx: dict, return_id: str) -> dict:
     job_try = attempt
     log.info("review_return.start", return_id=return_id, try_=job_try)
 
-    # claim implies the outbox row is handled  -  stop the dispatcher re-enqueuing it
-    await db.execute(
-        "UPDATE outbox SET dispatched_at=now() "
-        "WHERE topic='return.submitted' AND payload->>'return_id'=%(id)s AND dispatched_at IS NULL",
-        {"id": return_id},
-    )
-
-    level, kill = await db.current_automation_level(context["category"])
     seq = 0
 
     async def event(kind: str, agent: str, payload: dict) -> None:
@@ -65,10 +62,20 @@ async def review_return(rctx: dict, return_id: str) -> dict:
         seq += 1
         await db.add_event(return_id, graph_run_id, seq, agent, kind, payload)
 
-    await event("pipeline_start", "system",
-                {"automation_level": level, "kill_switch": kill, "try": job_try})
-
     try:
+        # claim implies the outbox row is handled  -  stop the dispatcher re-enqueuing it
+        await db.execute(
+            "UPDATE outbox SET dispatched_at=now() "
+            "WHERE topic='return.submitted' AND payload->>'return_id'=%(id)s AND dispatched_at IS NULL",
+            {"id": return_id},
+        )
+
+        level, kill = await db.current_automation_level(context["category"])
+        await event("pipeline_start", "system",
+                    {"automation_level": level, "kill_switch": kill, "try": job_try})
+        if job_try > MAX_TRIES:
+            raise RuntimeError("review attempt limit exceeded")
+
         # ponytail: fault-injection hook for the dead-letter drill (verify_m3_dlq).
         # Off unless RG_PIPELINE_FORCE_ERROR is set. Never fabricates a decision  -
         # it only raises, exercising the real retry -> dead_letter -> escalate path.
@@ -113,7 +120,17 @@ async def review_return(rctx: dict, return_id: str) -> dict:
         err = f"{type(e).__name__}: {e}"
         PIPELINE_ERRORS.inc()
         log.error("review_return.error", return_id=return_id, try_=job_try, error=err)
-        await event("error", "system", {"try": job_try, "error": err})
+        # Governance may already have persisted a final status before tracing or
+        # an end-event failed. Never turn that committed result into a retry/DLQ.
+        status = await db.fetchval("SELECT status FROM returns WHERE id=%(r)s",
+                                   {"r": return_id})
+        if status != "in_review":
+            return {"post_finalization_error": True, "return_id": return_id,
+                    "status": status}
+        try:
+            await event("error", "system", {"try": job_try, "error": err})
+        except Exception:  # tracing must not prevent claim recovery
+            log.warning("review_return.error_event_failed", return_id=return_id)
         if job_try >= MAX_TRIES:
             await db.execute(
                 "INSERT INTO dead_letter (return_id, attempts, last_error) "
@@ -121,10 +138,13 @@ async def review_return(rctx: dict, return_id: str) -> dict:
                 {"r": return_id, "a": job_try, "e": err},
             )
             await db.execute(
-                "UPDATE returns SET status='escalated' WHERE id=%(r)s", {"r": return_id}
+                "UPDATE returns SET status='escalated' WHERE id=%(r)s AND status='in_review'", {"r": return_id}
             )
-            await event("dead_letter", "system", {"attempts": job_try})
-            await publish_event(return_id, {"kind": "dead_letter", "attempts": job_try})
+            try:
+                await event("dead_letter", "system", {"attempts": job_try})
+                await publish_event(return_id, {"kind": "dead_letter", "attempts": job_try})
+            except Exception:
+                log.warning("review_return.dead_letter_event_failed", return_id=return_id)
             DEAD_LETTERS.inc()
             log.error("review_return.dead_letter", return_id=return_id, attempts=job_try)
             return {"dead_letter": True, "return_id": return_id}

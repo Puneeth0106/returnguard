@@ -1,4 +1,4 @@
-name: Backend photo boundary
+name: Photo and worker boundaries
 on:
   pull_request:
   push:
@@ -16,8 +16,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -e ./backend pytest==9.2.0 ruff==0.17.7
+      - run: python -m pip install -e ./backend -e ./worker pytest==9.2.0 ruff==0.17.7
       - run: python -m pip check
-      - run: ruff check backend/app/services/images.py backend/app/routers/returns.py tests
+      - run: ruff check backend/app/services/images.py backend/app/routers/returns.py worker/pipeline/governance.py worker/pipeline/jobs.py worker/pipeline/db.py worker/pipeline/opa.py tests
       - run: python -m compileall -q backend worker
       - run: python -m pytest tests -q
