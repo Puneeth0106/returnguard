@@ -94,17 +94,28 @@ async def get_review_context(return_id: str) -> dict | None:
     )
 
 
-async def current_automation_level(category: str | None = None) -> tuple[str, bool]:
-    row = await fetchrow(
-        "SELECT automation_level, kill_switch FROM feature_flags "
-        "WHERE scope = %(scope)s",
-        {"scope": category or "global"},
+async def governance_flags(category: str | None = None) -> dict:
+    """Category tuning may override defaults, but never the global kill switch."""
+    fields = "automation_level, kill_switch, qa_sample_pct, tau_risk, tau_conf"
+    global_flags = await fetchrow(
+        f"SELECT {fields} FROM feature_flags WHERE scope = %(s)s", {"s": "global"}
     )
-    if row is None:
-        row = await fetchrow(
-            "SELECT automation_level, kill_switch FROM feature_flags WHERE scope = 'global'"
+    if global_flags is None:
+        return dict(automation_level="shadow", kill_switch=True, qa_sample_pct=0,
+                    tau_risk=0, tau_conf=1)
+    category_flags = None
+    if category and category != "global":
+        category_flags = await fetchrow(
+            f"SELECT {fields} FROM feature_flags WHERE scope = %(s)s", {"s": category}
         )
-    return (row["automation_level"], row["kill_switch"]) if row else ("shadow", False)
+    flags = dict(category_flags or global_flags)
+    flags["kill_switch"] = bool(global_flags["kill_switch"] or flags["kill_switch"])
+    return flags
+
+
+async def current_automation_level(category: str | None = None) -> tuple[str, bool]:
+    flags = await governance_flags(category)
+    return flags["automation_level"], flags["kill_switch"]
 
 
 async def insert_agent_run(**kw: Any) -> str:

@@ -13,3 +13,8 @@ including later-closed PRs. Fewer PRs are preferred; do not create filler work.
 Source files are preserved separately. No live provider credentials or configured
 runtime files belong in Git. Upstream attribution and unresolved license scope
 are recorded in ATTRIBUTION.md. Keep this working copy private.
+
+Day 2 delivered on December 12: global/category kill switch enforcement, typed OPA
+verdicts/grants, zero-risk and invalid-number handling, and worker recovery that
+preserves persisted outcomes. All 83 local tests pass. Live services and packaging
+remain Day 3 work; see WORKER_VERIFICATION.md for transactional limits.

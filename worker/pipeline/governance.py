@@ -18,6 +18,8 @@ If OPA is unreachable the gate fails closed (escalate).
 """
 from __future__ import annotations
 
+import asyncio
+import math
 import random
 
 import structlog
@@ -29,16 +31,24 @@ log = structlog.get_logger()
 
 
 async def _flags(category: str | None) -> dict:
-    row = await db.fetchrow(
-        "SELECT automation_level, kill_switch, qa_sample_pct, tau_risk, tau_conf "
-        "FROM feature_flags WHERE scope = %(s)s", {"s": category or "global"}
-    )
-    if row is None:
-        row = await db.fetchrow(
-            "SELECT automation_level, kill_switch, qa_sample_pct, tau_risk, tau_conf "
-            "FROM feature_flags WHERE scope = 'global'"
-        )
-    return row
+    return await db.governance_flags(category)
+
+
+def _unit(value, default: float) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return default
+    return number if math.isfinite(number) and 0 <= number <= 1 else default
+
+
+def _verdict_valid(verdict) -> bool:
+    return (isinstance(verdict, dict)
+            and verdict.get("route") in ("auto_approve", "escalate")
+            and isinstance(verdict.get("reasons"), list)
+            and all(isinstance(reason, str) for reason in verdict["reasons"]))
 
 
 async def run(state: dict) -> dict:
@@ -46,14 +56,14 @@ async def run(state: dict) -> dict:
                 state.get("policy", {}).get("policy_version"))
     f = await _flags(state.get("category"))
     level = f["automation_level"]
-    tau_risk, tau_conf = float(f["tau_risk"]), float(f["tau_conf"])
+    tau_risk, tau_conf = _unit(f["tau_risk"], 0), _unit(f["tau_conf"], 1)
 
     dec = state.get("decision", {}) or {}
     proposed = dec.get("decision", "escalate")
-    conf = float(dec.get("confidence", 0) or 0)
-    risk = float(dec.get("risk", 1) or 1)
+    conf = _unit(dec.get("confidence"), 0)
+    risk = _unit(dec.get("risk"), 1)
     dq = state.get("data_quality", {}) or {}
-    dq_ok = dq.get("ok", True)
+    dq_ok = dq.get("ok") is True
 
     opa_input = {
         "kill_switch": bool(f["kill_switch"]),
@@ -69,14 +79,21 @@ async def run(state: dict) -> dict:
         "tau_conf": tau_conf,
         "automation_level": level,
     }
-    verdict = opa.query("returnguard/governance/decision", opa_input)
+    verdict = await asyncio.to_thread(opa.query, "returnguard/governance/decision", opa_input)
     engine = "opa"
-    if verdict is None:  # fail closed
+    if not _verdict_valid(verdict):  # fail closed
         engine = "fallback"
         verdict = {"route": "escalate",
-                   "reasons": ["policy engine (OPA) unavailable  -  routed to a human"]}
+                   "reasons": ["policy engine (OPA) unavailable or invalid  -  routed to a human"]}
     route = verdict.get("route", "escalate")
-    reasons = list(verdict.get("reasons") or [])
+    reasons = list(verdict["reasons"])
+    # Defense at the effects boundary: OPA cannot override required safety facts.
+    eligible = (not opa_input["kill_switch"] and dq_ok and proposed == "approve"
+                and not opa_input["high_value"] and not opa_input["critic_veto"]
+                and risk < tau_risk and conf > tau_conf and level in ("assist", "auto"))
+    if route == "auto_approve" and not eligible:
+        route = "escalate"
+        reasons = ["auto-approval safety requirements not satisfied"]
     auto = route == "auto_approve"
     if not dq_ok:
         proposed = "escalate"

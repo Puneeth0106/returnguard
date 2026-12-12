@@ -39,4 +39,4 @@ def query(path: str, input_doc: dict):
 def allowed(path: str, input_doc: dict, *, offline: bool) -> bool:
     """Boolean OPA query. On OPA failure, return the `offline` fallback verdict."""
     res = query(path, input_doc)
-    return offline if res is None else bool(res)
+    return offline if res is None else res is True
