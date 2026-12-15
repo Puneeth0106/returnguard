@@ -2,7 +2,8 @@
 
 Academy-derived e-commerce return review application with a Next.js shop,
 FastAPI API and governed LangGraph worker. This working copy currently verifies
-the return-photo boundary and worker governance/recovery boundaries. See [attribution and license scope](ATTRIBUTION.md).
+the return-photo and worker governance/recovery boundaries, real OPA policy
+evaluation, installed wheel runtime and the backend container probe. See [attribution and license scope](ATTRIBUTION.md).
 
 ![ReturnGuard architecture](docs/images/architecture.png)
 
@@ -14,11 +15,12 @@ the return-photo boundary and worker governance/recovery boundaries. See [attrib
 - Decode off the event loop, use only the first frame and re-encode a fresh JPEG without metadata.
 - Preserve existing ownership, duplicate checks, return/photo/outbox recording and queue behavior.
 
-83 tests cover real Pillow transforms, bounded reads and real multipart FastAPI
+114 tests cover real Pillow transforms, bounded reads and real multipart FastAPI
 requests. HTTP tests replace identity, database, storage, queue and email adapters.
-Worker tests run the actual gate and review job with controlled database, policy,
-audit, graph and queue adapters. They do not validate live Keycloak, PostgreSQL,
-MinIO, OPA, Redis or worker delivery.
+Worker unit tests run the actual gate and review job with controlled database,
+audit, graph and queue adapters. An optional 31-test integration suite starts
+real OPA 1.20.1, exercises the worker HTTP client and verifies policy/grant parity.
+They do not validate live Keycloak, PostgreSQL, MinIO, Redis or worker delivery.
 
 ## Verified governance and recovery
 
@@ -39,14 +41,16 @@ See [worker verification and limits](docs/WORKER_VERIFICATION.md).
 Use Python 3.13 or newer in an isolated environment:
 
 ```sh
-python -m pip install -e ./backend -e ./worker pytest==9.2.0 ruff==0.17.7
+python -m pip install -e ./backend -e ./worker pytest==9.2.0 ruff==0.17.7 build==1.6.1
 python -m pip check
 python -m pytest tests -q
-ruff check backend/app/services/images.py backend/app/routers/returns.py worker/pipeline/{governance,jobs,db,opa}.py tests
+ruff check backend/app/services/images.py backend/app/routers/returns.py worker/pipeline/{governance,jobs,db,opa}.py scripts/checks tests
 python -m compileall -q backend worker
 ```
 
-CI runs these checks on Python 3.13 and 3.14. Backend dependencies install locally
+Without `RG_TEST_OPA`, 83 unit tests run and the 31 real-OPA cases skip. CI
+requires the checksum-verified OPA executable and runs all 114 tests on
+Python 3.13 and 3.14, then builds and installs both wheels away from source. Backend dependencies install locally
 on 3.13. The supplied full-stack setup guide is preserved in
 [the Academy README](docs/ACADEMY_README.md); its claims are source documentation,
 not verified results for this copy. Environment templates were excluded during
@@ -56,8 +60,10 @@ paid smoke scripts as part of the focused checks.
 ## Delivery scope
 
 [The delivery plan](docs/DELIVERY_PLAN.md) tracks three substantial work dates.
-Day 1 delivers the upload foundation. Day 2 targets actual worker governance and
-failure handling. Day 3 targets integration, packaging/container/CI and handoff.
+Day 1 delivered the upload foundation. Day 2 delivered worker governance and
+failure recovery. Day 3 adds strict policy inputs, complete wheels, isolated
+runtime checks and a nonroot backend container probe. See the
+[delivery handoff](docs/DELIVERY_HANDOFF.md) for reproduction and remaining limits.
 
 The photo read limit applies after Starlette parses multipart data. It does not
 bound the total inbound request, multipart spool disk usage or concurrent decodes.
@@ -65,4 +71,4 @@ Proxy/server body and concurrency limits remain necessary for deployment.
 Synchronous storage writes can still block the event loop. Storage happens before
 the database transaction, so a database failure can orphan an object. Duplicate
 checks are not an atomic reservation. Full-stack startup, provider calls, database
-transactions, authentication and browser behavior remain unverified.
+transactions, real identity verification and browser behavior remain unverified.

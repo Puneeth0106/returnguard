@@ -18,3 +18,10 @@ Day 2 delivered on December 12: global/category kill switch enforcement, typed O
 verdicts/grants, zero-risk and invalid-number handling, and worker recovery that
 preserves persisted outcomes. All 83 local tests pass. Live services and packaging
 remain Day 3 work; see WORKER_VERIFICATION.md for transactional limits.
+
+Day 3 delivered on December 15: recursive backend/worker package discovery,
+packaged prompt data, built-wheel HTTP/import/lifespan probes, typed and bounded
+OPA approval inputs with real policy/client integration, and a nonroot production
+backend image using a wheel. CI verifies the actual backend image with explicit
+controlled Vault configuration. Architecture image remains accurate at component
+level and is retained. See DELIVERY_HANDOFF.md for evidence and remaining limits.
