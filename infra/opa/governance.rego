@@ -13,14 +13,25 @@ package returnguard.governance
 default route := "escalate"
 
 route := "auto_approve" if {
-	not input.kill_switch
-	input.dq_ok
+	input.kill_switch == false
+	input.dq_ok == true
 	input.proposed == "approve"
-	not input.high_value
-	not input.critic_veto
+	input.high_value == false
+	input.critic_veto == false
+	unit_interval(input.risk)
+	unit_interval(input.confidence)
+	unit_interval(input.tau_risk)
+	unit_interval(input.tau_conf)
 	input.risk < input.tau_risk
 	input.confidence > input.tau_conf
 	input.automation_level in {"assist", "auto"}
+}
+
+# Every numeric input must be present, typed and within its probability range.
+unit_interval(value) if {
+	is_number(value)
+	value >= 0
+	value <= 1
 }
 
 # --- human-readable reasons (order of the checks in the original gate) ----------

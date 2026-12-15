@@ -25,10 +25,16 @@ cannot invoke the graph.
 
 ## Limits
 
-No live OPA policy evaluation, SQL transaction, Redis delivery, LangGraph/provider,
-identity, storage, container, browser or full-stack startup is established here.
-A successful editable worker install does not verify wheel contents. Day 3 will
-inspect integration, packaging and runtime setup.
+Day 3 adds real OPA 1.20.1 evaluation and worker HTTP-client integration,
+including complete tool/model grant parity. Ten unsafe direct policy approvals
+for missing flags or malformed values were reproduced and corrected. The gate
+still rechecks safety facts at the effects boundary. Both installed wheels now
+include their subpackages and all seven local prompt files. Installed runtime
+checks import actual worker nodes, graph and ARQ settings with controlled Vault
+configuration. They do not execute provider/model calls or deliver queue jobs.
+See DELIVERY_HANDOFF.md for the backend container probe and exact limits.
+SQL transactions, Redis delivery, real identity/storage and full-stack startup
+remain unverified.
 
 Decision, audit, QA sample and event writes remain separate operations. If audit
 fails after status persistence, the status is preserved but audit repair is still
